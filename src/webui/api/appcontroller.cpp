@@ -122,10 +122,10 @@ namespace
     void updateWatchedFolderOptions(TorrentFilesWatcher::WatchedFolderOptions &options, const QJsonObject &changes)
     {
         BitTorrent::AddTorrentParams &params = options.addTorrentParams;
-        for (auto it = changes.constBegin(); it != changes.constEnd(); ++it)
+        for (auto i = changes.constBegin(); i != changes.constEnd(); ++i)
         {
-            const QString key = it.key();
-            const QJsonValue value = it.value();
+            const QString key = i.key();
+            const QJsonValue value = i.value();
             if (key == KEY_WATCHED_FOLDER_PREVIOUS_PATH)
                 continue;
 
@@ -167,13 +167,13 @@ namespace
         const PathList registeredPaths = registeredFolders.keys();
         const auto resolveRegisteredPath = [&registeredPaths](const Path &path) -> Path
         {
-            const auto it = std::ranges::find(registeredPaths, path);
-            if (it == registeredPaths.constEnd())
+            const auto i = std::ranges::find(registeredPaths, path);
+            if (i == registeredPaths.constEnd())
                 return {};
-            if (std::find(it + 1, registeredPaths.constEnd(), path) != registeredPaths.constEnd())
+            if (std::find(i + 1, registeredPaths.constEnd(), path) != registeredPaths.constEnd())
                 throw APIError(APIErrorType::Conflict, AppController::tr("Watched folder path '%1' is ambiguous.").arg(path.toString()));
 
-            return *it;
+            return *i;
         };
 
         QList<WatchedFolderChange> changes;
@@ -181,30 +181,30 @@ namespace
         PathList renamedPaths;
         const QJsonObject requestedChanges = value.toObject();
         changes.reserve(requestedChanges.size());
-        for (auto it = requestedChanges.constBegin(); it != requestedChanges.constEnd(); ++it)
+        for (auto i = requestedChanges.constBegin(); i != requestedChanges.constEnd(); ++i)
         {
-            const Path requestedPath = parseWatchedFolderPath(it.key());
+            const Path requestedPath = parseWatchedFolderPath(i.key());
             const Path registeredPath = resolveRegisteredPath(requestedPath);
             if (registeredPath.isEmpty() && !requestedPath.isValid())
-                throw APIError(APIErrorType::BadParams, AppController::tr("Invalid watched folder path '%1'.").arg(it.key()));
+                throw APIError(APIErrorType::BadParams, AppController::tr("Invalid watched folder path '%1'.").arg(i.key()));
 
             const Path path = registeredPath.isEmpty() ? requestedPath : registeredPath;
             if (updatedPaths.contains(path) || renamedPaths.contains(path))
-                throw APIError(APIErrorType::Conflict, AppController::tr("Conflicting changes for watched folder '%1'.").arg(it.key()));
+                throw APIError(APIErrorType::Conflict, AppController::tr("Conflicting changes for watched folder '%1'.").arg(i.key()));
 
             updatedPaths.append(path);
 
-            if (it.value().isNull())
+            if (i.value().isNull())
             {
                 if (!registeredPath.isEmpty())
                     changes.append({path, {}, std::nullopt});
                 continue;
             }
-            if (!it.value().isObject())
-                throw APIError(APIErrorType::BadParams, AppController::tr("Invalid changes for watched folder '%1'.").arg(it.key()));
+            if (!i.value().isObject())
+                throw APIError(APIErrorType::BadParams, AppController::tr("Invalid changes for watched folder '%1'.").arg(i.key()));
 
             Path previousPath;
-            const QJsonObject folderChanges = it.value().toObject();
+            const QJsonObject folderChanges = i.value().toObject();
             if (const QJsonValue oldPath = folderChanges.value(KEY_WATCHED_FOLDER_PREVIOUS_PATH); !oldPath.isUndefined())
             {
                 if (!oldPath.isString())
@@ -217,7 +217,7 @@ namespace
                 if (resolvedPath != path)
                 {
                     if (!registeredPath.isEmpty() || updatedPaths.contains(resolvedPath) || renamedPaths.contains(resolvedPath))
-                        throw APIError(APIErrorType::Conflict, AppController::tr("Conflicting rename to watched folder '%1'.").arg(it.key()));
+                        throw APIError(APIErrorType::Conflict, AppController::tr("Conflicting rename to watched folder '%1'.").arg(i.key()));
 
                     previousPath = resolvedPath;
                     renamedPaths.append(previousPath);
@@ -352,11 +352,11 @@ void AppController::preferencesAction()
     const auto watchedFolders = TorrentFilesWatcher::instance()->folders();
     QJsonObject watchedFolderData;
     QJsonObject nativeDirs;
-    for (auto it = watchedFolders.cbegin(); it != watchedFolders.cend(); ++it)
+    for (auto i = watchedFolders.cbegin(); i != watchedFolders.cend(); ++i)
     {
-        const auto &options = it.value();
+        const auto &options = i.value();
         const BitTorrent::AddTorrentParams &params = options.addTorrentParams;
-        const QString watchedPath = it.key().toString();
+        const QString watchedPath = i.key().toString();
         watchedFolderData.insert(watchedPath, QJsonObject
         {
             {KEY_WATCHED_FOLDER_CATEGORY, params.category},
@@ -369,7 +369,7 @@ void AppController::preferencesAction()
         // Preserve the legacy scan_dirs projection for existing clients.
         if (params.savePath.isEmpty())
             nativeDirs.insert(watchedPath, 1);
-        else if (params.savePath == it.key())
+        else if (params.savePath == i.key())
             nativeDirs.insert(watchedPath, 0);
         else
             nativeDirs.insert(watchedPath, params.savePath.toString());
