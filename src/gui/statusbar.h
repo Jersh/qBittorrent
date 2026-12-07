@@ -28,6 +28,7 @@
 
 #pragma once
 
+#include <QDeadlineTimer>
 #include <QStatusBar>
 
 class QLabel;
@@ -78,4 +79,8 @@ private:
     QWidget *m_DHTSeparator = nullptr;
     QPushButton *m_connecStatusLblIcon = nullptr;
     QPushButton *m_altSpeedsBtn = nullptr;
+
+    QLabel *m_waitingForNetworkInterfaceLbl = nullptr;
+    QDeadlineTimer m_networkInterfaceCheckDeadline;
+    bool m_isWaitingForNetworkInterface = false;
 };

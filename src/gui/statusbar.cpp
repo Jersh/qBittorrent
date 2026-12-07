@@ -28,8 +28,12 @@
 
 #include "statusbar.h"
 
+#include <algorithm>
+
 #include <QFrame>
+#include <QHostAddress>
 #include <QLabel>
+#include <QNetworkInterface>
 #include <QPushButton>
 #include <QStyle>
 
@@ -43,6 +47,42 @@
 
 namespace
 {
+    constexpr int NETWORK_INTERFACE_CHECK_INTERVAL = 1000;
+
+    bool isWaitingForNetworkInterface(const BitTorrent::Session &session)
+    {
+        const QString interfaceName = session.networkInterface();
+        const QString interfaceAddress = session.networkInterfaceAddress();
+        const bool allIPv4 = (interfaceAddress == u"0.0.0.0");
+        const bool allIPv6 = (interfaceAddress == u"::");
+
+        if (interfaceName.isEmpty())
+        {
+            if (interfaceAddress.isEmpty() || allIPv4 || allIPv6)
+                return false;
+
+            return !QNetworkInterface::allAddresses().contains(QHostAddress {interfaceAddress});
+        }
+
+        const QNetworkInterface networkInterface = QNetworkInterface::interfaceFromName(interfaceName);
+        if (!networkInterface.flags().testFlag(QNetworkInterface::IsUp))
+            return true;
+
+        const QHostAddress selectedAddress {interfaceAddress};
+        return std::ranges::none_of(networkInterface.addressEntries(), [&](const QNetworkAddressEntry &entry) -> bool
+        {
+            const QHostAddress address = entry.ip();
+            if (interfaceAddress.isEmpty())
+                return !address.isNull();
+            if (allIPv4)
+                return (address.protocol() == QAbstractSocket::IPv4Protocol);
+            if (allIPv6)
+                return (address.protocol() == QAbstractSocket::IPv6Protocol);
+
+            return (address == selectedAddress);
+        });
+    }
+
     QWidget *createSeparator(QWidget *parent)
     {
         auto *separator = new QFrame(parent);
@@ -78,6 +118,13 @@ StatusBar::StatusBar(QWidget *parent)
 
     const auto *session = BitTorrent::Session::instance();
     connect(session, &BitTorrent::Session::speedLimitModeChanged, this, &StatusBar::updateAltSpeedsBtn);
+
+    m_waitingForNetworkInterfaceLbl = new QLabel(tr("Waiting for selected network interface"), this);
+    addWidget(m_waitingForNetworkInterfaceLbl);
+    connect(this, &QStatusBar::messageChanged, this, [this](const QString &message)
+    {
+        m_waitingForNetworkInterfaceLbl->setVisible(m_isWaitingForNetworkInterface && message.isEmpty());
+    });
 
     m_connecStatusLblIcon = new QPushButton(UIThemeManager::instance()->getIcon(u"firewalled"_s), {}, this);
     m_connecStatusLblIcon->setCursor(Qt::PointingHandCursor);
@@ -169,17 +216,26 @@ void StatusBar::showRestartRequired()
 
 void StatusBar::updateConnectionStatus()
 {
-    const BitTorrent::SessionStatus &sessionStatus = BitTorrent::Session::instance()->status();
+    const auto *session = BitTorrent::Session::instance();
+    if (m_networkInterfaceCheckDeadline.hasExpired())
+    {
+        m_isWaitingForNetworkInterface = isWaitingForNetworkInterface(*session);
+        m_networkInterfaceCheckDeadline.setRemainingTime(NETWORK_INTERFACE_CHECK_INTERVAL);
+        m_waitingForNetworkInterfaceLbl->setVisible(m_isWaitingForNetworkInterface && currentMessage().isEmpty());
+    }
 
-    if (!BitTorrent::Session::instance()->isListening())
+    if (m_isWaitingForNetworkInterface || !session->isListening())
     {
         m_connecStatusLblIcon->setIcon(UIThemeManager::instance()->getIcon(u"disconnected"_s));
-        const QString tooltip = u"<b>%1</b><br>%2"_s.arg(tr("Connection Status:"), tr("Offline. This usually means that qBittorrent failed to listen on the selected port for incoming connections."));
+        const QString connectionStatus = (m_isWaitingForNetworkInterface
+                ? m_waitingForNetworkInterfaceLbl->text()
+                : tr("Offline. This usually means that qBittorrent failed to listen on the selected port for incoming connections."));
+        const QString tooltip = u"<b>%1</b><br>%2"_s.arg(tr("Connection Status:"), connectionStatus);
         m_connecStatusLblIcon->setToolTip(tooltip);
     }
     else
     {
-        if (sessionStatus.hasIncomingConnections)
+        if (session->status().hasIncomingConnections)
         {
             // Connection OK
             m_connecStatusLblIcon->setIcon(UIThemeManager::instance()->getIcon(u"connected"_s));
@@ -299,6 +355,8 @@ void StatusBar::capSpeed()
 
 void StatusBar::optionsSaved()
 {
+    m_networkInterfaceCheckDeadline.setRemainingTime(0);
+    updateConnectionStatus();
     updateFreeDiskSpaceVisibility();
     updateExternalAddressesVisibility();
 }
