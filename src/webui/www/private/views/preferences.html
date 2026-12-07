@@ -373,8 +373,7 @@
                         <option value="watched">QBT_TR_HTML(Monitored folder)QBT_TR[CONTEXT=ScanFoldersModel]</option>
                         <option value="custom">QBT_TR_HTML(Other...)QBT_TR[CONTEXT=ScanFoldersModel]</option>
                     </select>
-                    <input type="text" name="savePath" class="pathDirectory" autocorrect="off" autocapitalize="none"
-                        aria-label="QBT_TR_HTML(Save path)QBT_TR[CONTEXT=OptionsDialog]" hidden>
+                    <input type="text" name="savePath" class="pathDirectory" autocorrect="off" autocapitalize="none" aria-label="QBT_TR_HTML(Save path)QBT_TR[CONTEXT=OptionsDialog]" hidden>
                 </div>
 
                 <label for="watchedFolderStartTorrent">QBT_TR_HTML(Start torrent:)QBT_TR[CONTEXT=AddTorrentParamsWidget]</label>
@@ -2202,8 +2201,7 @@ Use ';' to split multiple entries. Can use wildcard '*'.)QBT_TR[CONTEXT=OptionsD
             document.getElementById("addWatchedFolderButton").disabled = false;
         };
 
-        const updateWatchedFolderSavePathControls = () => {
-            const fields = document.getElementById("watchedFolderForm").elements;
+        const updateWatchedFolderSavePathControls = (fields) => {
             const automatic = fields.management.value === "automatic";
             const custom = fields.saveLocation.value === "custom";
             fields.saveLocation.disabled = automatic;
@@ -2231,11 +2229,12 @@ Use ';' to split multiple entries. Can use wildcard '*'.)QBT_TR[CONTEXT=OptionsD
             const savePath = options?.save_path ?? "";
             fields.saveLocation.value = (savePath === "") ? "default" : ((savePath === path) ? "watched" : "custom");
             fields.savePath.value = savePath;
+            fields.savePath.setCustomValidity("");
             fields.management.value = (options?.use_auto_tmm === true) ? "automatic" : ((options?.use_auto_tmm === false) ? "manual" : "");
             fields.startTorrent.value = (options?.stopped === true) ? "no" : ((options?.stopped === false) ? "yes" : "");
             fields.recursive.checked = options?.recursive ?? false;
 
-            updateWatchedFolderSavePathControls();
+            updateWatchedFolderSavePathControls(fields);
             document.getElementById("watchedFolderEditor").showModal();
         };
 
@@ -2257,9 +2256,19 @@ Use ';' to split multiple entries. Can use wildcard '*'.)QBT_TR[CONTEXT=OptionsD
             }
 
             const saveLocation = fields.saveLocation.value;
+            let savePath = fields.savePath.value;
+            if ((saveLocation === "custom") && !fields.savePath.disabled && (savePath !== current?.options.save_path)) {
+                savePath = savePath.trim();
+                if (savePath === "") {
+                    fields.savePath.setCustomValidity("QBT_TR_JS(Enter a custom save path.)QBT_TR[CONTEXT=OptionsDialog]");
+                    fields.savePath.reportValidity();
+                    return;
+                }
+            }
+
             const options = {
                 category: fields.category.value,
-                save_path: (saveLocation === "watched") ? path : ((saveLocation === "custom") ? fields.savePath.value : ""),
+                save_path: (saveLocation === "watched") ? path : ((saveLocation === "custom") ? savePath : ""),
                 use_auto_tmm: (fields.management.value === "") ? null : (fields.management.value === "automatic"),
                 recursive: fields.recursive.checked,
                 stopped: (fields.startTorrent.value === "") ? null : (fields.startTorrent.value === "no")
@@ -2277,13 +2286,18 @@ Use ';' to split multiple entries. Can use wildcard '*'.)QBT_TR[CONTEXT=OptionsD
             const changes = Object.create(null);
             const removedPaths = new Set(originalWatchedFolders.keys());
             for (const [path, { originalPath, options }] of watchedFolders) {
+                if (originalPath === null) {
+                    changes[path] = options;
+                    continue;
+                }
+
                 removedPaths.delete(originalPath);
                 const original = originalWatchedFolders.get(originalPath);
-                const changed = Object.fromEntries(Object.entries(options).filter(([key, value]) => value !== original?.[key]));
-                if ((originalPath !== null) && (path !== originalPath))
+                const changed = Object.fromEntries(Object.entries(options).filter(([key, value]) => value !== original[key]));
+                if ((path !== originalPath) || (Object.keys(changed).length > 0)) {
                     changed.previous_path = originalPath;
-                if ((originalPath === null) || (Object.keys(changed).length > 0))
                     changes[path] = changed;
+                }
             }
             for (const path of removedPaths)
                 changes[path] = null;
@@ -3691,8 +3705,14 @@ Use ';' to split multiple entries. Can use wildcard '*'.)QBT_TR[CONTEXT=OptionsD
             const watchedFolderForm = document.getElementById("watchedFolderForm");
             watchedFolderForm.addEventListener("submit", (event) => saveWatchedFolder(event));
             watchedFolderForm.elements.path.addEventListener("input", (event) => event.target.setCustomValidity(""));
-            watchedFolderForm.elements.management.addEventListener("change", (event) => updateWatchedFolderSavePathControls());
-            watchedFolderForm.elements.saveLocation.addEventListener("change", (event) => updateWatchedFolderSavePathControls());
+            watchedFolderForm.elements.savePath.addEventListener("input", (event) => event.target.setCustomValidity(""));
+            watchedFolderForm.elements.management.addEventListener("change", (event) => updateWatchedFolderSavePathControls(event.target.form.elements));
+            watchedFolderForm.elements.saveLocation.addEventListener("change", (event) => {
+                const fields = event.target.form.elements;
+                if ((fields.saveLocation.value !== "default") && (fields.management.value === ""))
+                    fields.management.value = "manual";
+                updateWatchedFolderSavePathControls(fields);
+            });
             document.getElementById("addWatchedFolderButton").addEventListener("click", (event) => openWatchedFolderEditor(null));
             document.getElementById("cancelWatchedFolderEdit").addEventListener("click", (event) => {
                 document.getElementById("watchedFolderEditor").close();

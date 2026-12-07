@@ -87,17 +87,16 @@ const QString KEY_FILE_METADATA_SIZE = u"size"_s;
 const QString KEY_FILE_METADATA_CREATION_DATE = u"creation_date"_s;
 const QString KEY_FILE_METADATA_LAST_ACCESS_DATE = u"last_access_date"_s;
 const QString KEY_FILE_METADATA_LAST_MODIFICATION_DATE = u"last_modification_date"_s;
+const QString KEY_WATCHED_FOLDERS = u"watched_folders"_s;
+const QString KEY_WATCHED_FOLDER_PREVIOUS_PATH = u"previous_path"_s;
+const QString KEY_WATCHED_FOLDER_CATEGORY = u"category"_s;
+const QString KEY_WATCHED_FOLDER_SAVE_PATH = u"save_path"_s;
+const QString KEY_WATCHED_FOLDER_AUTO_TMM = u"use_auto_tmm"_s;
+const QString KEY_WATCHED_FOLDER_RECURSIVE = u"recursive"_s;
+const QString KEY_WATCHED_FOLDER_STOPPED = u"stopped"_s;
 
 namespace
 {
-    const QString KEY_WATCHED_FOLDERS = u"watched_folders"_s;
-    const QString KEY_WATCHED_FOLDER_PREVIOUS_PATH = u"previous_path"_s;
-    const QString KEY_WATCHED_FOLDER_CATEGORY = u"category"_s;
-    const QString KEY_WATCHED_FOLDER_SAVE_PATH = u"save_path"_s;
-    const QString KEY_WATCHED_FOLDER_AUTO_TMM = u"use_auto_tmm"_s;
-    const QString KEY_WATCHED_FOLDER_RECURSIVE = u"recursive"_s;
-    const QString KEY_WATCHED_FOLDER_STOPPED = u"stopped"_s;
-
     struct WatchedFolderChange
     {
         Path path;
@@ -163,10 +162,11 @@ namespace
         if (!value.isObject())
             throw APIError(APIErrorType::BadParams, AppController::tr("Watched folder changes must be an object."));
 
-        const auto registeredFolders = TorrentFilesWatcher::instance()->folders();
+        const QHash<Path, TorrentFilesWatcher::WatchedFolderOptions> registeredFolders = TorrentFilesWatcher::instance()->folders();
         const PathList registeredPaths = registeredFolders.keys();
         const auto resolveRegisteredPath = [&registeredPaths](const Path &path) -> Path
         {
+            // Use Path equality to find aliases with different spellings.
             const auto i = std::ranges::find(registeredPaths, path);
             if (i == registeredPaths.constEnd())
                 return {};
@@ -225,12 +225,15 @@ namespace
             }
 
             // Merge only the supplied fields into the existing options, including on rename.
-            const auto originalOptions = registeredFolders.value(previousPath.isEmpty() ? path : previousPath);
-            auto options = originalOptions;
+            const TorrentFilesWatcher::WatchedFolderOptions originalOptions
+                    = registeredFolders.value(previousPath.isEmpty() ? path : previousPath);
+            TorrentFilesWatcher::WatchedFolderOptions options = originalOptions;
             updateWatchedFolderOptions(options, folderChanges);
             if (registeredPath.isEmpty() || (options.recursive != originalOptions.recursive)
                     || (options.addTorrentParams != originalOptions.addTorrentParams))
+            {
                 changes.append({path, previousPath, options});
+            }
         }
 
         return changes;
@@ -349,16 +352,15 @@ void AppController::preferencesAction()
     data[u"torrent_files_finished_backup_dir"_s] = session->finishedTorrentBackupDirectory().toString();
     data[u"remove_torrent_file_backup"_s] = session->removeTorrentFileBackup();
 
-    const auto watchedFolders = TorrentFilesWatcher::instance()->folders();
+    const QHash<Path, TorrentFilesWatcher::WatchedFolderOptions> watchedFolders = TorrentFilesWatcher::instance()->folders();
     QJsonObject watchedFolderData;
     QJsonObject nativeDirs;
     for (auto i = watchedFolders.cbegin(); i != watchedFolders.cend(); ++i)
     {
-        const auto &options = i.value();
+        const TorrentFilesWatcher::WatchedFolderOptions &options = i.value();
         const BitTorrent::AddTorrentParams &params = options.addTorrentParams;
         const QString watchedPath = i.key().toString();
-        watchedFolderData.insert(watchedPath, QJsonObject
-        {
+        watchedFolderData.insert(watchedPath, QJsonObject {
             {KEY_WATCHED_FOLDER_CATEGORY, params.category},
             {KEY_WATCHED_FOLDER_SAVE_PATH, params.savePath.toString()},
             {KEY_WATCHED_FOLDER_AUTO_TMM, optionalBoolValue(params.useAutoTMM)},
