@@ -2,6 +2,10 @@
 
 ## 2.17.0
 
+* Watched folder preferences (#17026, #24131)
+  * `app/preferences` includes a `watched_folders` object keyed by monitored path. Each value has `category` and `save_path` (strings), `recursive` (boolean), and `use_auto_tmm` and `stopped` (booleans or null for the global default).
+  * `app/setPreferences` accepts a `watched_folders` patch. Omitted paths and fields retain their values. Set a path's value to null to remove the folder, or supply `previous_path` in a destination entry to rename it and retain other options.
+  * The existing `scan_dirs` field retains its format and behavior. If a request includes both fields, `watched_folders` takes precedence.
 * [#25484](https://github.com/qbittorrent/qBittorrent/pull/25484)
   * `app/preferences` endpoint omits the following keys: `dyndns_password`, `mail_notification_password` and `proxy_password`.
     These fields now behave like the `web_ui_password` field. The client should only set them via `app/setPreferences` when the user updates them.

@@ -33,6 +33,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <optional>
 
 #include <QCoreApplication>
 #include <QDebug>
@@ -86,6 +87,155 @@ const QString KEY_FILE_METADATA_SIZE = u"size"_s;
 const QString KEY_FILE_METADATA_CREATION_DATE = u"creation_date"_s;
 const QString KEY_FILE_METADATA_LAST_ACCESS_DATE = u"last_access_date"_s;
 const QString KEY_FILE_METADATA_LAST_MODIFICATION_DATE = u"last_modification_date"_s;
+
+namespace
+{
+    const QString KEY_WATCHED_FOLDERS = u"watched_folders"_s;
+    const QString KEY_WATCHED_FOLDER_PREVIOUS_PATH = u"previous_path"_s;
+    const QString KEY_WATCHED_FOLDER_CATEGORY = u"category"_s;
+    const QString KEY_WATCHED_FOLDER_SAVE_PATH = u"save_path"_s;
+    const QString KEY_WATCHED_FOLDER_AUTO_TMM = u"use_auto_tmm"_s;
+    const QString KEY_WATCHED_FOLDER_RECURSIVE = u"recursive"_s;
+    const QString KEY_WATCHED_FOLDER_STOPPED = u"stopped"_s;
+
+    struct WatchedFolderChange
+    {
+        Path path;
+        Path previousPath;
+        std::optional<TorrentFilesWatcher::WatchedFolderOptions> options;
+    };
+
+    QJsonValue optionalBoolValue(const std::optional<bool> value)
+    {
+        return value ? QJsonValue(*value) : QJsonValue(QJsonValue::Null);
+    }
+
+    Path parseWatchedFolderPath(const QString &value)
+    {
+        const Path path {value};
+        if (!path.isAbsolute())
+            throw APIError(APIErrorType::BadParams, AppController::tr("Invalid watched folder path '%1'.").arg(value));
+
+        return path;
+    }
+
+    void updateWatchedFolderOptions(TorrentFilesWatcher::WatchedFolderOptions &options, const QJsonObject &changes)
+    {
+        BitTorrent::AddTorrentParams &params = options.addTorrentParams;
+        for (auto it = changes.constBegin(); it != changes.constEnd(); ++it)
+        {
+            const QString key = it.key();
+            const QJsonValue value = it.value();
+            if (key == KEY_WATCHED_FOLDER_PREVIOUS_PATH)
+                continue;
+
+            if ((key == KEY_WATCHED_FOLDER_CATEGORY) && value.isString())
+            {
+                params.category = value.toString();
+            }
+            else if ((key == KEY_WATCHED_FOLDER_SAVE_PATH) && value.isString())
+            {
+                const Path savePath {value.toString()};
+                if ((savePath != params.savePath) && !savePath.isEmpty() && !savePath.isValid())
+                    throw APIError(APIErrorType::BadParams, AppController::tr("Invalid save path '%1'.").arg(value.toString()));
+
+                params.savePath = savePath;
+            }
+            else if ((key == KEY_WATCHED_FOLDER_RECURSIVE) && value.isBool())
+            {
+                options.recursive = value.toBool();
+            }
+            else if (((key == KEY_WATCHED_FOLDER_AUTO_TMM) || (key == KEY_WATCHED_FOLDER_STOPPED))
+                    && (value.isBool() || value.isNull()))
+            {
+                std::optional<bool> &destination = ((key == KEY_WATCHED_FOLDER_AUTO_TMM) ? params.useAutoTMM : params.addStopped);
+                destination = value.isNull() ? std::nullopt : std::optional {value.toBool()};
+            }
+            else
+            {
+                throw APIError(APIErrorType::BadParams, AppController::tr("Invalid watched folder option '%1'.").arg(key));
+            }
+        }
+    }
+
+    QList<WatchedFolderChange> parseWatchedFolderChanges(const QJsonValue &value)
+    {
+        if (!value.isObject())
+            throw APIError(APIErrorType::BadParams, AppController::tr("Watched folder changes must be an object."));
+
+        const auto registeredFolders = TorrentFilesWatcher::instance()->folders();
+        const PathList registeredPaths = registeredFolders.keys();
+        const auto resolveRegisteredPath = [&registeredPaths](const Path &path) -> Path
+        {
+            const auto it = std::ranges::find(registeredPaths, path);
+            if (it == registeredPaths.constEnd())
+                return {};
+            if (std::find(it + 1, registeredPaths.constEnd(), path) != registeredPaths.constEnd())
+                throw APIError(APIErrorType::Conflict, AppController::tr("Watched folder path '%1' is ambiguous.").arg(path.toString()));
+
+            return *it;
+        };
+
+        QList<WatchedFolderChange> changes;
+        PathList updatedPaths;
+        PathList renamedPaths;
+        const QJsonObject requestedChanges = value.toObject();
+        changes.reserve(requestedChanges.size());
+        for (auto it = requestedChanges.constBegin(); it != requestedChanges.constEnd(); ++it)
+        {
+            const Path requestedPath = parseWatchedFolderPath(it.key());
+            const Path registeredPath = resolveRegisteredPath(requestedPath);
+            if (registeredPath.isEmpty() && !requestedPath.isValid())
+                throw APIError(APIErrorType::BadParams, AppController::tr("Invalid watched folder path '%1'.").arg(it.key()));
+
+            const Path path = registeredPath.isEmpty() ? requestedPath : registeredPath;
+            if (updatedPaths.contains(path) || renamedPaths.contains(path))
+                throw APIError(APIErrorType::Conflict, AppController::tr("Conflicting changes for watched folder '%1'.").arg(it.key()));
+
+            updatedPaths.append(path);
+
+            if (it.value().isNull())
+            {
+                if (!registeredPath.isEmpty())
+                    changes.append({path, {}, std::nullopt});
+                continue;
+            }
+            if (!it.value().isObject())
+                throw APIError(APIErrorType::BadParams, AppController::tr("Invalid changes for watched folder '%1'.").arg(it.key()));
+
+            Path previousPath;
+            const QJsonObject folderChanges = it.value().toObject();
+            if (const QJsonValue oldPath = folderChanges.value(KEY_WATCHED_FOLDER_PREVIOUS_PATH); !oldPath.isUndefined())
+            {
+                if (!oldPath.isString())
+                    throw APIError(APIErrorType::BadParams, AppController::tr("The previous watched folder path must be a string."));
+
+                const Path resolvedPath = resolveRegisteredPath(parseWatchedFolderPath(oldPath.toString()));
+                if (resolvedPath.isEmpty())
+                    throw APIError(APIErrorType::Conflict, AppController::tr("Watched folder '%1' is no longer registered.").arg(oldPath.toString()));
+
+                if (resolvedPath != path)
+                {
+                    if (!registeredPath.isEmpty() || updatedPaths.contains(resolvedPath) || renamedPaths.contains(resolvedPath))
+                        throw APIError(APIErrorType::Conflict, AppController::tr("Conflicting rename to watched folder '%1'.").arg(it.key()));
+
+                    previousPath = resolvedPath;
+                    renamedPaths.append(previousPath);
+                }
+            }
+
+            // Merge only the supplied fields into the existing options, including on rename.
+            const auto originalOptions = registeredFolders.value(previousPath.isEmpty() ? path : previousPath);
+            auto options = originalOptions;
+            updateWatchedFolderOptions(options, folderChanges);
+            if (registeredPath.isEmpty() || (options.recursive != originalOptions.recursive)
+                    || (options.addTorrentParams != originalOptions.addTorrentParams))
+                changes.append({path, previousPath, options});
+        }
+
+        return changes;
+    }
+}
 
 void AppController::webapiVersionAction()
 {
@@ -199,24 +349,33 @@ void AppController::preferencesAction()
     data[u"torrent_files_finished_backup_dir"_s] = session->finishedTorrentBackupDirectory().toString();
     data[u"remove_torrent_file_backup"_s] = session->removeTorrentFileBackup();
 
-    // TODO: The following code is deprecated. Delete it once replaced by updated API method.
-    // === BEGIN DEPRECATED CODE === //
-    TorrentFilesWatcher *fsWatcher = TorrentFilesWatcher::instance();
-    const QHash<Path, TorrentFilesWatcher::WatchedFolderOptions> watchedFolders = fsWatcher->folders();
+    const auto watchedFolders = TorrentFilesWatcher::instance()->folders();
+    QJsonObject watchedFolderData;
     QJsonObject nativeDirs;
-    for (auto i = watchedFolders.cbegin(); i != watchedFolders.cend(); ++i)
+    for (auto it = watchedFolders.cbegin(); it != watchedFolders.cend(); ++it)
     {
-        const Path &watchedFolder = i.key();
-        const BitTorrent::AddTorrentParams params = i.value().addTorrentParams;
+        const auto &options = it.value();
+        const BitTorrent::AddTorrentParams &params = options.addTorrentParams;
+        const QString watchedPath = it.key().toString();
+        watchedFolderData.insert(watchedPath, QJsonObject
+        {
+            {KEY_WATCHED_FOLDER_CATEGORY, params.category},
+            {KEY_WATCHED_FOLDER_SAVE_PATH, params.savePath.toString()},
+            {KEY_WATCHED_FOLDER_AUTO_TMM, optionalBoolValue(params.useAutoTMM)},
+            {KEY_WATCHED_FOLDER_RECURSIVE, options.recursive},
+            {KEY_WATCHED_FOLDER_STOPPED, optionalBoolValue(params.addStopped)}
+        });
+
+        // Preserve the legacy scan_dirs projection for existing clients.
         if (params.savePath.isEmpty())
-            nativeDirs.insert(watchedFolder.toString(), 1);
-        else if (params.savePath == watchedFolder)
-            nativeDirs.insert(watchedFolder.toString(), 0);
+            nativeDirs.insert(watchedPath, 1);
+        else if (params.savePath == it.key())
+            nativeDirs.insert(watchedPath, 0);
         else
-            nativeDirs.insert(watchedFolder.toString(), params.savePath.toString());
+            nativeDirs.insert(watchedPath, params.savePath.toString());
     }
+    data[KEY_WATCHED_FOLDERS] = watchedFolderData;
     data[u"scan_dirs"_s] = nativeDirs;
-    // === END DEPRECATED CODE === //
 
     // Excluded file names
     data[u"excluded_file_names_enabled"_s] = session->isExcludedFileNamesEnabled();
@@ -547,7 +706,11 @@ void AppController::setPreferencesAction()
 
     auto *pref = Preferences::instance();
     auto *session = BitTorrent::Session::instance();
-    const QVariantHash m = QJsonDocument::fromJson(params()[u"json"_s].toUtf8()).toVariant().toHash();
+    const QJsonDocument preferences = QJsonDocument::fromJson(params()[u"json"_s].toUtf8());
+    const QJsonValue watchedFolders = preferences.object().value(KEY_WATCHED_FOLDERS);
+    const QList<WatchedFolderChange> watchedFolderChanges = watchedFolders.isUndefined()
+            ? QList<WatchedFolderChange>() : parseWatchedFolderChanges(watchedFolders);
+    const QVariantHash m = preferences.toVariant().toHash();
 
     QVariantHash::ConstIterator it;
     const auto hasKey = [&it, &m](const QString &key) -> bool
@@ -649,9 +812,22 @@ void AppController::setPreferencesAction()
     if (hasKey(u"remove_torrent_file_backup"_s))
         session->setRemoveTorrentFileBackup(it.value().toBool());
 
-    // TODO: The following code is deprecated. Delete it once replaced by updated API method.
-    // === BEGIN DEPRECATED CODE === //
-    if (hasKey(u"scan_dirs"_s))
+    if (!watchedFolders.isUndefined())
+    {
+        auto *watcher = TorrentFilesWatcher::instance();
+        for (const auto &[path, previousPath, options] : watchedFolderChanges)
+        {
+            if (options)
+                watcher->setWatchedFolder(path, *options);
+            else
+                watcher->removeWatchedFolder(path);
+
+            if (!previousPath.isEmpty())
+                watcher->removeWatchedFolder(previousPath);
+        }
+    }
+    // Preserve the legacy scan_dirs replacement behavior for existing clients.
+    else if (hasKey(u"scan_dirs"_s))
     {
         PathList scanDirs;
         TorrentFilesWatcher *fsWatcher = TorrentFilesWatcher::instance();
@@ -697,7 +873,6 @@ void AppController::setPreferencesAction()
                 fsWatcher->removeWatchedFolder(path);
         }
     }
-    // === END DEPRECATED CODE === //
 
     // Excluded file names
     if (hasKey(u"excluded_file_names_enabled"_s))

@@ -335,16 +335,65 @@
 
     <fieldset class="settings">
         <legend>QBT_TR_HTML(Automatically add torrents from:)QBT_TR[CONTEXT=OptionsDialog]</legend>
-        <table id="watched_folders_tab" style="border: 1px solid black;">
+        <table id="watched_folders_tab" hidden>
             <thead>
                 <tr>
                     <th scope="col">QBT_TR_HTML(Monitored Folder)QBT_TR[CONTEXT=ScanFoldersModel]</th>
                     <th scope="col">QBT_TR_HTML(Override Save Location)QBT_TR[CONTEXT=ScanFoldersModel]</th>
+                    <th scope="col">QBT_TR_HTML(Category)QBT_TR[CONTEXT=TransferListModel]</th>
+                    <th scope="col" aria-label="QBT_TR_HTML(Actions)QBT_TR[CONTEXT=OptionsDialog]"></th>
                 </tr>
             </thead>
             <tbody></tbody>
         </table>
+        <button type="button" id="addWatchedFolderButton" disabled>QBT_TR_HTML(Add folder)QBT_TR[CONTEXT=OptionsDialog]</button>
     </fieldset>
+
+    <dialog id="watchedFolderEditor" aria-labelledby="watchedFolderEditorTitle">
+        <h2 id="watchedFolderEditorTitle">QBT_TR_HTML(Watched Folder Options)QBT_TR[CONTEXT=WatchedFolderOptionsDialog]</h2>
+        <form id="watchedFolderForm">
+            <div class="watchedFolderFields">
+                <label for="watchedFolderPath">QBT_TR_HTML(Monitored Folder)QBT_TR[CONTEXT=ScanFoldersModel]</label>
+                <input type="text" id="watchedFolderPath" name="path" class="pathDirectory" autocorrect="off" autocapitalize="none" required autofocus>
+
+                <label for="watchedFolderCategory">QBT_TR_HTML(Category:)QBT_TR[CONTEXT=AddTorrentParamsWidget]</label>
+                <select id="watchedFolderCategory" name="category"></select>
+
+                <label for="watchedFolderManagement">QBT_TR_HTML(Torrent Management Mode:)QBT_TR[CONTEXT=AddTorrentParamsWidget]</label>
+                <select id="watchedFolderManagement" name="management">
+                    <option value="">QBT_TR_HTML(Default)QBT_TR[CONTEXT=AddTorrentParamsWidget]</option>
+                    <option value="manual">QBT_TR_HTML(Manual)QBT_TR[CONTEXT=AddTorrentParamsWidget]</option>
+                    <option value="automatic">QBT_TR_HTML(Automatic)QBT_TR[CONTEXT=AddTorrentParamsWidget]</option>
+                </select>
+
+                <label for="watchedFolderSaveLocation">QBT_TR_HTML(Override Save Location)QBT_TR[CONTEXT=ScanFoldersModel]</label>
+                <div class="watchedFolderSaveLocation">
+                    <select id="watchedFolderSaveLocation" name="saveLocation">
+                        <option value="default">QBT_TR_HTML(Default save location)QBT_TR[CONTEXT=ScanFoldersModel]</option>
+                        <option value="watched">QBT_TR_HTML(Monitored folder)QBT_TR[CONTEXT=ScanFoldersModel]</option>
+                        <option value="custom">QBT_TR_HTML(Other...)QBT_TR[CONTEXT=ScanFoldersModel]</option>
+                    </select>
+                    <input type="text" name="savePath" class="pathDirectory" autocorrect="off" autocapitalize="none"
+                        aria-label="QBT_TR_HTML(Save path)QBT_TR[CONTEXT=OptionsDialog]" hidden>
+                </div>
+
+                <label for="watchedFolderStartTorrent">QBT_TR_HTML(Start torrent:)QBT_TR[CONTEXT=AddTorrentParamsWidget]</label>
+                <select id="watchedFolderStartTorrent" name="startTorrent">
+                    <option value="">QBT_TR_HTML(Default)QBT_TR[CONTEXT=AddTorrentParamsWidget]</option>
+                    <option value="yes">QBT_TR_HTML(Yes)QBT_TR[CONTEXT=AddTorrentParamsWidget]</option>
+                    <option value="no">QBT_TR_HTML(No)QBT_TR[CONTEXT=AddTorrentParamsWidget]</option>
+                </select>
+            </div>
+            <div class="formRow">
+                <input type="checkbox" id="watchedFolderRecursive" name="recursive">
+                <label for="watchedFolderRecursive">QBT_TR_HTML(Recursive mode)QBT_TR[CONTEXT=WatchedFolderOptionsDialog]</label>
+            </div>
+            <div class="watchedFolderActions">
+                <button type="button" id="cancelWatchedFolderEdit">QBT_TR_HTML(Cancel)QBT_TR[CONTEXT=OptionsDialog]</button>
+                <button type="submit">QBT_TR_HTML(OK)QBT_TR[CONTEXT=OptionsDialog]</button>
+            </div>
+        </form>
+    </dialog>
 
     <fieldset class="settings">
         <legend>
@@ -2099,101 +2148,146 @@ Use ';' to split multiple entries. Can use wildcard '*'.)QBT_TR[CONTEXT=OptionsD
         };
 
         // Downloads tab
-        let watchedFoldersTable;
+        let originalWatchedFolders = new Map();
+        const watchedFolders = new Map();
+        let editedWatchedFolder = null;
 
         const updateTempDirEnabled = () => {
             const isTempDirEnabled = document.getElementById("temppath_checkbox").checked;
             document.getElementById("temppath_text").disabled = !isTempDirEnabled;
         };
 
-        const changeWatchFolderSelect = (item) => {
-            if (item.value === "other") {
-                item.nextElementSibling.hidden = false;
-                item.nextElementSibling.value = "QBT_TR_JS(Type folder here)QBT_TR[CONTEXT=ScanFoldersModel]";
-                item.nextElementSibling.select();
+        const renderWatchedFolders = () => {
+            const table = document.getElementById("watched_folders_tab");
+            const rows = document.createDocumentFragment();
+            for (const [path, { options }] of watchedFolders) {
+                const row = rows.appendChild(document.createElement("tr"));
+                const directoryCell = row.appendChild(document.createElement("th"));
+                directoryCell.scope = "row";
+                directoryCell.textContent = path;
+
+                const savePath = options.save_path;
+                const saveCell = row.insertCell();
+                saveCell.textContent = (savePath === path)
+                    ? "QBT_TR_JS(Monitored folder)QBT_TR[CONTEXT=ScanFoldersModel]"
+                    : (savePath || "QBT_TR_JS(Default save location)QBT_TR[CONTEXT=ScanFoldersModel]");
+                row.insertCell().textContent = options.category;
+
+                const actions = row.insertCell().appendChild(document.createElement("div"));
+                actions.className = "watchedFolderActions";
+                const editButton = actions.appendChild(document.createElement("button"));
+                editButton.type = "button";
+                editButton.textContent = "QBT_TR_JS(Edit)QBT_TR[CONTEXT=OptionsDialog]";
+                editButton.addEventListener("click", (event) => openWatchedFolderEditor(path));
+
+                const removeButton = actions.appendChild(document.createElement("button"));
+                removeButton.type = "button";
+                removeButton.textContent = "QBT_TR_JS(Remove)QBT_TR[CONTEXT=OptionsDialog]";
+                removeButton.addEventListener("click", (event) => {
+                    watchedFolders.delete(path);
+                    renderWatchedFolders();
+                    document.getElementById("addWatchedFolderButton").focus();
+                });
             }
-            else {
-                item.nextElementSibling.hidden = true;
-                const text = item.options[item.selectedIndex].textContent;
-                item.nextElementSibling.value = text;
-            }
+            table.tBodies[0].replaceChildren(rows);
+            table.hidden = watchedFolders.size === 0;
         };
 
-        const addWatchFolder = (folder = "", sel = "default_folder", other = "") => {
-            const pos = document.getElementById("watched_folders_tab").getChildren("tbody")[0].getChildren("tr").length;
-            const disableInput = (sel !== "other");
-
-            const folderInput = document.createElement("input");
-            folderInput.id = `text_watch_${pos}`;
-            folderInput.type = "text";
-            folderInput.value = folder;
-
-            const folderTypeSelect = document.createElement("select");
-            folderTypeSelect.id = `cb_watch_${pos}`;
-            folderTypeSelect.options.add(new Option("QBT_TR_JS(Monitored folder)QBT_TR[CONTEXT=ScanFoldersModel]", "watch_folder"));
-            folderTypeSelect.options.add(new Option("QBT_TR_JS(Default save location)QBT_TR[CONTEXT=ScanFoldersModel]", "default_folder"));
-            folderTypeSelect.options.add(new Option("QBT_TR_JS(Other...)QBT_TR[CONTEXT=ScanFoldersModel]", "other"));
-            folderTypeSelect.value = sel;
-            folderTypeSelect.addEventListener("change", (e) => {
-                changeWatchFolderSelect(e.target);
-            });
-
-            const otherInput = document.createElement("input");
-            otherInput.id = `cb_watch_txt_${pos}`;
-            otherInput.type = "text";
-            otherInput.hidden = disableInput;
-            if (disableInput)
-                other = folderTypeSelect.options[folderTypeSelect.selectedIndex].textContent;
-            otherInput.value = other;
-
-            const addFolderImg = document.createElement("img");
-            addFolderImg.id = `addFolderImg_${pos}`;
-            addFolderImg.src = "images/list-add.svg";
-            addFolderImg.alt = "Add";
-            addFolderImg.style.cssText = "padding-left:170px;width:16px;cursor:pointer;";
-            addFolderImg.addEventListener("click", (e) => {
-                addWatchFolder();
-            });
-
-            const folderTypeContainer = document.createElement("div");
-            folderTypeContainer.className = "select-watched-folder-editable";
-            folderTypeContainer.append(folderTypeSelect, otherInput, addFolderImg);
-
-            watchedFoldersTable.push([folderInput, folderTypeContainer]);
-
-            // hide previous img
-            if (pos > 0)
-                document.getElementById(`addFolderImg_${pos - 1}`).style.display = "none";
+        const loadWatchedFolders = (folders) => {
+            originalWatchedFolders = new Map(Object.entries(folders));
+            watchedFolders.clear();
+            for (const [path, options] of originalWatchedFolders)
+                watchedFolders.set(path, { originalPath: path, options: options });
+            renderWatchedFolders();
+            document.getElementById("addWatchedFolderButton").disabled = false;
         };
 
-        const getWatchedFolders = () => {
-            const folders = {};
+        const updateWatchedFolderSavePathControls = () => {
+            const fields = document.getElementById("watchedFolderForm").elements;
+            const automatic = fields.management.value === "automatic";
+            const custom = fields.saveLocation.value === "custom";
+            fields.saveLocation.disabled = automatic;
+            fields.savePath.hidden = !custom;
+            fields.savePath.disabled = automatic || !custom;
+            fields.savePath.required = !automatic && custom;
+        };
 
-            const entryCount = document.getElementById("watched_folders_tab").getChildren("tbody")[0].getChildren("tr").length;
-            for (let i = 0; i < entryCount; ++i) {
-                const fpath = document.getElementById(`text_watch_${i}`).value.trim();
-                if (fpath.length <= 0)
-                    continue;
+        const openWatchedFolderEditor = (path) => {
+            editedWatchedFolder = path;
+            const options = watchedFolders.get(path)?.options;
+            const fields = document.getElementById("watchedFolderForm").elements;
+            fields.path.value = path ?? "";
+            fields.path.setCustomValidity("");
 
-                const sel = document.getElementById(`cb_watch_${i}`).value.trim();
+            const category = options?.category ?? "";
+            const categories = new Set(window.parent.qBittorrent.Client.categoryMap.keys());
+            if (category !== "")
+                categories.add(category);
+            fields.category.replaceChildren(new Option("QBT_TR_JS(None)QBT_TR[CONTEXT=AddTorrentParamsWidget]", ""));
+            for (const name of categories)
+                fields.category.add(new Option(name, name));
+            fields.category.value = category;
 
-                let other;
-                switch (sel) {
-                    case "watch_folder":
-                        other = 0;
-                        break;
-                    case "default_folder":
-                        other = 1;
-                        break;
-                    case "other":
-                        other = document.getElementById(`cb_watch_txt_${i}`).value.trim();
-                        break;
-                }
+            const savePath = options?.save_path ?? "";
+            fields.saveLocation.value = (savePath === "") ? "default" : ((savePath === path) ? "watched" : "custom");
+            fields.savePath.value = savePath;
+            fields.management.value = (options?.use_auto_tmm === true) ? "automatic" : ((options?.use_auto_tmm === false) ? "manual" : "");
+            fields.startTorrent.value = (options?.stopped === true) ? "no" : ((options?.stopped === false) ? "yes" : "");
+            fields.recursive.checked = options?.recursive ?? false;
 
-                folders[fpath] = other;
+            updateWatchedFolderSavePathControls();
+            document.getElementById("watchedFolderEditor").showModal();
+        };
+
+        const saveWatchedFolder = (event) => {
+            event.preventDefault();
+            const fields = event.currentTarget.elements;
+            const path = (fields.path.value === editedWatchedFolder) ? editedWatchedFolder : fields.path.value.trim();
+            const current = watchedFolders.get(editedWatchedFolder);
+            const originalPath = current ? current.originalPath : (originalWatchedFolders.has(path) ? path : null);
+            const overlaps = (path !== editedWatchedFolder) && (watchedFolders.has(path)
+                || Array.from(watchedFolders.values()).some(folder => folder.originalPath === path)
+                || (originalWatchedFolders.has(path) && (originalPath !== path)));
+            if ((path === "") || overlaps) {
+                fields.path.setCustomValidity((path === "")
+                    ? "QBT_TR_JS(Enter a monitored folder path.)QBT_TR[CONTEXT=OptionsDialog]"
+                    : "QBT_TR_JS(This monitored folder is already in use.)QBT_TR[CONTEXT=OptionsDialog]");
+                fields.path.reportValidity();
+                return;
             }
 
-            return folders;
+            const saveLocation = fields.saveLocation.value;
+            const options = {
+                category: fields.category.value,
+                save_path: (saveLocation === "watched") ? path : ((saveLocation === "custom") ? fields.savePath.value : ""),
+                use_auto_tmm: (fields.management.value === "") ? null : (fields.management.value === "automatic"),
+                recursive: fields.recursive.checked,
+                stopped: (fields.startTorrent.value === "") ? null : (fields.startTorrent.value === "no")
+            };
+
+            if (path !== editedWatchedFolder)
+                watchedFolders.delete(editedWatchedFolder);
+            watchedFolders.set(path, { originalPath, options });
+            document.getElementById("watchedFolderEditor").close();
+            renderWatchedFolders();
+            document.getElementById("addWatchedFolderButton").focus();
+        };
+
+        const getWatchedFolderChanges = () => {
+            const changes = Object.create(null);
+            const removedPaths = new Set(originalWatchedFolders.keys());
+            for (const [path, { originalPath, options }] of watchedFolders) {
+                removedPaths.delete(originalPath);
+                const original = originalWatchedFolders.get(originalPath);
+                const changed = Object.fromEntries(Object.entries(options).filter(([key, value]) => value !== original?.[key]));
+                if ((originalPath !== null) && (path !== originalPath))
+                    changed.previous_path = originalPath;
+                if ((originalPath === null) || (Object.keys(changed).length > 0))
+                    changes[path] = changed;
+            }
+            for (const path of removedPaths)
+                changes[path] = null;
+            return changes;
         };
 
         const updateExcludedFileNamesEnabled = () => {
@@ -2647,21 +2741,7 @@ Use ';' to split multiple entries. Can use wildcard '*'.)QBT_TR[CONTEXT=OptionsD
                     updateFinishedTorrentBackupControls();
                     document.getElementById("torrentBackupRemoveCheckbox").checked = pref.remove_torrent_file_backup;
 
-                    // Automatically add torrents from
-                    for (const folder in pref.scan_dirs) {
-                        if (!Object.hasOwn(pref.scan_dirs, folder))
-                            continue;
-
-                        const folderType = pref.scan_dirs[folder];
-                        let sel = "other";
-                        let other = folderType;
-                        if (typeof folderType === "number") {
-                            sel = (folderType === 0) ? "watch_folder" : "default_folder";
-                            other = "";
-                        }
-                        addWatchFolder(folder, sel, other);
-                    }
-                    addWatchFolder();
+                    loadWatchedFolders(pref.watched_folders);
 
                     // Excluded file names
                     document.getElementById("excludedFileNamesCheckbox").checked = pref.excluded_file_names_enabled;
@@ -3082,7 +3162,9 @@ Use ';' to split multiple entries. Can use wildcard '*'.)QBT_TR[CONTEXT=OptionsD
             settings["remove_torrent_file_backup"] = document.getElementById("torrentBackupRemoveCheckbox").checked;
 
             // Automatically add torrents from
-            settings["scan_dirs"] = getWatchedFolders();
+            const watchedFolderChanges = getWatchedFolderChanges();
+            if (Object.keys(watchedFolderChanges).length > 0)
+                settings["watched_folders"] = watchedFolderChanges;
 
             // Excluded file names
             settings["excluded_file_names_enabled"] = document.getElementById("excludedFileNamesCheckbox").checked;
@@ -3589,13 +3671,15 @@ Use ';' to split multiple entries. Can use wildcard '*'.)QBT_TR[CONTEXT=OptionsD
                 window.parent.qBittorrent.ClientData.set(clientData),
                 window.parent.qBittorrent.Cache.preferences.set(settings)
             ]).then((results) => {
-                if (results.every((result) => result.status === "fulfilled")) {
+                const failed = results.find((result) => result.status === "rejected");
+                if (failed === undefined) {
                     window.parent.location.reload();
                     window.parent.qBittorrent.Client.closeWindow(document.getElementById("preferencesPage"));
                 }
                 else {
                     // keep window open so user can reattempt saving
-                    if (error.name === "ServerError")
+                    const error = failed.reason;
+                    if (error?.name === "ServerError")
                         alert(`QBT_TR_JS(Error:)QBT_TR[CONTEXT=HttpServer] ${error.message}`);
                     else
                         alert("QBT_TR_JS(Unable to save preferences, qBittorrent is probably unreachable.)QBT_TR[CONTEXT=HttpServer]");
@@ -3604,7 +3688,15 @@ Use ';' to split multiple entries. Can use wildcard '*'.)QBT_TR[CONTEXT=OptionsD
         };
 
         const setup = () => {
-            watchedFoldersTable = new HtmlTable(document.getElementById("watched_folders_tab"));
+            const watchedFolderForm = document.getElementById("watchedFolderForm");
+            watchedFolderForm.addEventListener("submit", (event) => saveWatchedFolder(event));
+            watchedFolderForm.elements.path.addEventListener("input", (event) => event.target.setCustomValidity(""));
+            watchedFolderForm.elements.management.addEventListener("change", (event) => updateWatchedFolderSavePathControls());
+            watchedFolderForm.elements.saveLocation.addEventListener("change", (event) => updateWatchedFolderSavePathControls());
+            document.getElementById("addWatchedFolderButton").addEventListener("click", (event) => openWatchedFolderEditor(null));
+            document.getElementById("cancelWatchedFolderEdit").addEventListener("click", (event) => {
+                document.getElementById("watchedFolderEditor").close();
+            });
 
             const buildInfo = window.qBittorrent.Cache.buildInfo.get();
 

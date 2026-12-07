@@ -752,48 +752,77 @@ td.noWrap {
 
 #watched_folders_tab {
     border-collapse: collapse;
+    margin-bottom: 6px;
+    width: 100%;
 }
 
 #watched_folders_tab td,
 #watched_folders_tab th {
-    border: 1px solid black;
-    padding: 2px 4px;
-}
-
-.select-watched-folder-editable {
     border: 1px solid var(--color-border-default);
-    height: 22px;
-    position: relative;
-    width: 160px;
+    overflow-wrap: anywhere;
+    padding: 4px;
+    text-align: start;
 }
 
-.select-watched-folder-editable select {
-    border: none;
-    bottom: 0;
-    left: 0;
-    padding: 0;
-    position: absolute;
-    top: 0;
-    width: 158px;
+#watched_folders_tab tbody th {
+    font-weight: normal;
 }
 
-.select-watched-folder-editable input {
-    border: none;
-    left: 0;
-    padding: 0;
-    position: absolute;
-    top: 0;
-    width: 140px;
+#watched_folders_tab td:last-child {
+    width: 1%;
 }
 
-/* the padding beside the image, not inside its width */
-.select-watched-folder-editable img {
-    box-sizing: content-box;
+.watchedFolderActions {
+    display: flex;
+    gap: 6px;
+    justify-content: flex-end;
 }
 
-.select-watched-folder-editable select:focus,
-.select-editable input:focus {
-    outline: none;
+.watchedFolderActions button {
+    white-space: nowrap;
+}
+
+#watchedFolderEditor {
+    background-color: var(--color-background-popup);
+    border: 1px solid var(--color-border-default);
+    color: var(--color-text-default);
+    margin: auto;
+    max-width: calc(100% - 24px);
+    padding: 12px;
+    width: 460px;
+}
+
+#watchedFolderEditor h2,
+#watchedFolderEditor .formRow {
+    margin-bottom: 10px;
+}
+
+.watchedFolderFields {
+    align-items: start;
+    display: grid;
+    gap: 6px 10px;
+    grid-template-columns: auto minmax(0, 1fr);
+    margin-bottom: 10px;
+}
+
+.watchedFolderFields > label {
+    margin-top: 3px;
+}
+
+.watchedFolderFields input,
+.watchedFolderFields select {
+    min-width: 0;
+    width: 100%;
+}
+
+.watchedFolderSaveLocation input:not([hidden]) {
+    margin-top: 4px;
+}
+
+#watchedFolderEditor :focus-visible,
+#watched_folders_tab button:focus-visible,
+#addWatchedFolderButton:focus-visible {
+    outline: 2px solid var(--color-accent-blue);
 }
 
 /*
